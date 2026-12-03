@@ -90,15 +90,13 @@ Aplikasi **StudyBuddy** dinyatakan sukses dikembangkan jika memenuhi kriteria be
 
 
 ```text
-apps/
-  api/       Express API, Prisma schema/migrations, dan seed
-  web/       Aplikasi React
-packages/
-  shared/    Model domain, enum, DTO, serta konstanta bersama
-docker-compose.yml
-.env.example
+apps/api/       Express API, Prisma schema/migrations, dan seed
+apps/web/       Aplikasi React
+packages/shared/ Model domain, enum, DTO, serta konstanta bersama
 ```
 
+Audit struktur aktual dan pohon direktori target yang lebih rinci tersedia di
+[docs/architecture.md](./docs/architecture.md).
 
 API memetakan entitas Prisma ke model dari `@studybuddy/shared`; frontend tidak bergantung pada
 Prisma. Kata sandi disimpan sebagai hash bcrypt. Endpoint selain pendaftaran dan masuk memerlukan
@@ -322,22 +320,6 @@ bersamaan maupun saat pembuat mengubah kapasitas.
 
 ## Struktur Proyek (Monorepo)
 
-Proyek ini menggunakan struktur *TypeScript Monorepo* berbasis `npm workspaces`:
-
-```text
-studybuddy/
-├── .env.example                # Template variabel lingkungan
-├── docker-compose.yml          # Konfigurasi container PostgreSQL
-├── package.json                # Root package.json (npm workspaces config)
-├── README.md                   # Dokumen spesifikasi dan instruksi proyek
-│
-├── apps/
-│   ├── web/                    # Aplikasi Frontend (React + Vite + Tailwind CSS)
-│   └── api/                    # Aplikasi Backend (Node.js + Express + Prisma schema/migrations, dan seed)
-│
-└── packages/
-    └── shared/                 # Paket Shared TypeScript (@studybuddy/shared)
-        └── src/
-            ├── models/         # Definisi tipe domain
-            ├── enums/          # Status Enum 
-            └── dto/            # Data Transfer Objects untuk API
+Proyek ini menggunakan struktur TypeScript monorepo berbasis `npm workspaces`.
+Lihat [dokumen arsitektur](./docs/architecture.md) untuk audit kondisi implementasi,
+pohon struktur target lengkap, alur request-response, dan alasan pemisahan modul.
