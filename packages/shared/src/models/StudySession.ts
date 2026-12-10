@@ -1,6 +1,7 @@
 import type { CapacityStatus } from "../enums/CapacityStatus";
 import type { SessionParticipant } from "./SessionParticipant";
 import type { UserSummary } from "./User";
+import type { ScheduleStatus } from "../enums/ScheduleStatus";
 
 export interface StudySession {
   id: string;
@@ -15,4 +16,5 @@ export interface StudySession {
   participants: SessionParticipant[];
   participantCount: number;
   capacityStatus: CapacityStatus;
+  scheduleStatus?: ScheduleStatus;
 }

@@ -4,17 +4,17 @@ import { z } from "zod";
 import { ServiceError } from "./errors";
 
 const registerSchema = z.object({
-  name: z.string().trim().min(2, "Nama minimal 2 karakter."),
-  email: z.string().trim().email("Format email tidak valid.").transform((value) => value.toLowerCase()),
-  password: z.string().min(8, "Kata sandi minimal 8 karakter."),
+  name: z.string().trim().min(2, "Nama minimal 2 karakter.").max(100),
+  email: z.string().trim().email("Format email tidak valid.").max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(8, "Kata sandi minimal 8 karakter.").max(128),
   schoolOrUniversity: z.string().trim().max(120).optional(),
   favoriteSubjects: z.array(z.string().trim().min(1)).max(20).optional(),
   preferredLocation: z.string().trim().max(120).optional()
 });
 
 const loginSchema = z.object({
-  email: z.string().trim().email().transform((value) => value.toLowerCase()),
-  password: z.string().min(1)
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(1).max(128)
 });
 
 type UserRecord = {

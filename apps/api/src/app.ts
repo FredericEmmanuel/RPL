@@ -47,6 +47,7 @@ app.use(
   })
 );
 app.use(express.json({ limit: "1mb" }));
+app.disable("x-powered-by");
 app.get("/api/health", async (_request, response) => {
   try {
     await prisma.$queryRaw`SELECT 1`;

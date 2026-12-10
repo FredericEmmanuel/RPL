@@ -4,8 +4,8 @@ interface ParticipantTransaction {
   studySession: {
     findUnique(args: {
       where: { id: string };
-      include: { _count: { select: { participants: true } } };
-    }): Promise<{ capacity: number; creatorId?: string; _count: { participants: number } } | null>;
+      include: { startTime: true; _count: { select: { participants: true } } };
+    }): Promise<{ capacity: number; creatorId?: string; startTime?: Date; _count: { participants: number } } | null>;
   };
   sessionParticipant: {
     findUnique(args: {
@@ -31,10 +31,13 @@ export function createParticipantService(prisma: ParticipantPrisma) {
           async (transaction) => {
             const session = await transaction.studySession.findUnique({
               where: { id: sessionId },
-              include: { _count: { select: { participants: true } } }
+              include: { startTime: true, _count: { select: { participants: true } } }
             });
             if (!session) {
               throw new ServiceError("Sesi belajar tidak ditemukan.", 404);
+            }
+            if (session.startTime && session.startTime.getTime() <= Date.now()) {
+              throw new ServiceError("Sesi yang sudah selesai atau sedang berjalan tidak dapat diikuti.", 409);
             }
             const existing = await transaction.sessionParticipant.findUnique({
               where: { sessionId_userId: { sessionId, userId } }
@@ -61,7 +64,7 @@ export function createParticipantService(prisma: ParticipantPrisma) {
         async (transaction) => {
           const session = await transaction.studySession.findUnique({
             where: { id: sessionId },
-            include: { _count: { select: { participants: true } } }
+            include: { startTime: true, _count: { select: { participants: true } } }
           });
           if (!session) {
             throw new ServiceError("Sesi belajar tidak ditemukan.", 404);

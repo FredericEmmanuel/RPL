@@ -14,6 +14,7 @@ import {
   MessageCircle,
   Plus,
   Search,
+  Share2,
   Settings2,
   Sparkles,
   Users,
@@ -22,10 +23,12 @@ import {
 import { Link, Navigate, Outlet, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import {
   CapacityStatus,
+  ScheduleStatus,
   SUBJECTS,
   type ChatMessage,
   type CreateSessionRequest,
   type StudySession,
+  type ScheduleFilter,
   type UpdateProfileRequest,
   type User
 } from "@studybuddy/shared";
@@ -47,6 +50,15 @@ const toLocalDateTimeInput = (value: string | number | Date) => {
   date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
   return date.toISOString().slice(0, 16);
 };
+
+function getScheduleStatus(session: StudySession): ScheduleStatus {
+  if (session.scheduleStatus) return session.scheduleStatus;
+  const start = new Date(session.startTime).getTime();
+  const now = Date.now();
+  if (start > now) return ScheduleStatus.Upcoming;
+  if (start + 2 * 60 * 60 * 1000 > now) return ScheduleStatus.InProgress;
+  return ScheduleStatus.Finished;
+}
 
 function App() {
   const { user, loading } = useAuth();
@@ -273,6 +285,7 @@ function DashboardPage() {
   const [sessions, setSessions] = useState<StudySession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [scheduleFilter, setScheduleFilter] = useState<ScheduleFilter>("ALL");
 
   useEffect(() => {
     apiRequest<StudySession[]>("/sessions/mine")
@@ -281,8 +294,14 @@ function DashboardPage() {
       .finally(() => setLoading(false));
   }, [user?.id]);
 
-  const upcoming = sessions.filter((session) => new Date(session.startTime).getTime() >= Date.now());
+  const upcoming = sessions.filter((session) => getScheduleStatus(session) === ScheduleStatus.Upcoming);
   const nextSession = upcoming[0];
+  const filteredSessions = sessions.filter((session) =>
+    scheduleFilter === "ALL" ||
+    (scheduleFilter === "UPCOMING" && getScheduleStatus(session) === ScheduleStatus.Upcoming) ||
+    (scheduleFilter === "IN_PROGRESS" && getScheduleStatus(session) === ScheduleStatus.InProgress) ||
+    (scheduleFilter === "FINISHED" && getScheduleStatus(session) === ScheduleStatus.Finished)
+  );
   return (
     <div className="space-y-9">
       <section className="relative overflow-hidden rounded-[2rem] bg-ink px-7 py-9 text-white sm:px-10 sm:py-11">
@@ -333,10 +352,29 @@ function DashboardPage() {
             <Plus size={17} /> Buat sesi
           </Link>
         </div>
+        <div className="mb-5 flex flex-wrap gap-2" aria-label="Filter status jadwal">
+          {([
+            ["ALL", "Semua"],
+            ["UPCOMING", "Mendatang"],
+            ["IN_PROGRESS", "Sedang Berjalan"],
+            ["FINISHED", "Selesai"]
+          ] as Array<[ScheduleFilter, string]>).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setScheduleFilter(value)}
+              className={`rounded-full px-4 py-2 text-xs font-bold ${
+                scheduleFilter === value ? "bg-ink text-white" : "border border-ink/10 bg-white text-ink/65"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         {error && <Alert>{error}</Alert>}
-        {loading ? <Loading /> : sessions.length ? (
+        {loading ? <Loading /> : filteredSessions.length ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {sessions.map((session) => (
+            {filteredSessions.map((session) => (
               <SessionCard key={session.id} session={session} showScheduleStatus />
             ))}
           </div>
@@ -361,6 +399,7 @@ function ExplorePage() {
   const [sessions, setSessions] = useState<StudySession[]>([]);
   const [search, setSearch] = useState("");
   const [subject, setSubject] = useState("");
+  const [hideFull, setHideFull] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const { user } = useAuth();
@@ -385,6 +424,10 @@ function ExplorePage() {
       setError(cause instanceof Error ? cause.message : "Tidak dapat bergabung ke sesi.");
     }
   }
+
+  const visibleSessions = useMemo(() =>
+    hideFull ? sessions.filter((session) => session.capacityStatus === CapacityStatus.Open) : sessions
+  , [hideFull, sessions]);
 
   const openCount = useMemo(() => sessions.filter(
     (session) => session.capacityStatus === CapacityStatus.Open
@@ -412,14 +455,23 @@ function ExplorePage() {
           {SUBJECTS.map((option) => <option key={option}>{option}</option>)}
         </select>
       </section>
+      <label className="inline-flex items-center gap-2 text-sm font-semibold text-ink/65">
+        <input
+          type="checkbox"
+          checked={hideFull}
+          onChange={(event) => setHideFull(event.target.checked)}
+          className="h-4 w-4 accent-ink"
+        />
+        Sembunyikan sesi yang sudah penuh
+      </label>
       <div className="flex items-center justify-between text-sm text-ink/55">
-        <span>{loading ? "Mencari sesi…" : `${sessions.length} sesi ditemukan`}</span>
+        <span>{loading ? "Mencari sesi…" : `${visibleSessions.length} sesi ditemukan`}</span>
         <span className="rounded-full bg-leaf px-3 py-1 font-semibold text-ink">{openCount} masih tersedia</span>
       </div>
       {error && <Alert>{error}</Alert>}
-      {loading ? <Loading /> : sessions.length ? (
+      {loading ? <Loading /> : visibleSessions.length ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {sessions.map((session) => (
+          {visibleSessions.map((session) => (
             <SessionCard
               key={session.id}
               session={session}
@@ -522,6 +574,7 @@ function SessionDetailPage() {
   const [busy, setBusy] = useState(false);
   const [joining, setJoining] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [toast, setToast] = useState("");
   const navigate = useNavigate();
   const isMember = session?.participants.some((participant) => participant.userId === user?.id) ?? false;
 
@@ -585,12 +638,25 @@ function SessionDetailPage() {
   async function leave() {
     setJoining(true);
     try {
-      setSession(await apiRequest<StudySession>(`/sessions/${id}/join`, { method: "DELETE" }));
+      setSession(await apiRequest<StudySession>(`/sessions/${id}/leave`, { method: "DELETE" }));
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Tidak dapat keluar dari sesi.");
     } finally {
       setJoining(false);
+    }
+  }
+
+  async function shareSession() {
+    if (!session) return;
+    const url = `${window.location.origin}/sesi/${session.id}`;
+    const text = `${session.title}\n${session.subject}\n${dateLabel(session.startTime)}\nLokasi: ${session.location}\n${url}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setToast("Ringkasan sesi berhasil disalin.");
+      window.setTimeout(() => setToast(""), 2600);
+    } catch {
+      setError("Tautan sesi tidak dapat disalin ke clipboard.");
     }
   }
 
@@ -666,7 +732,17 @@ function SessionDetailPage() {
           <section className="rounded-3xl bg-ink p-7 text-white sm:p-9">
             <div className="flex items-start justify-between gap-4">
               <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold">{session.subject}</span>
-              <CapacityBadge session={session} />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={shareSession}
+                  className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20"
+                  aria-label="Salin ringkasan sesi"
+                >
+                  <Share2 size={14} /> Bagikan
+                </button>
+                <CapacityBadge session={session} />
+              </div>
             </div>
             <h1 className="mt-6 text-3xl font-semibold sm:text-4xl">{session.title}</h1>
             <p className="mt-3 text-sm text-white/60">Dibuat oleh {session.creator.name}</p>
@@ -787,6 +863,11 @@ function SessionDetailPage() {
         </section>
       </div>
       {error && <div className="fixed bottom-20 left-1/2 z-30 w-[min(92%,520px)] -translate-x-1/2"><Alert>{error}</Alert></div>}
+      {toast && (
+        <div className="fixed bottom-20 left-1/2 z-40 -translate-x-1/2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-white shadow-lg">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
@@ -811,11 +892,17 @@ function SessionCard({
         <div className="flex flex-wrap items-center justify-end gap-2">
           {showScheduleStatus && (
             <span className={`rounded-full px-3 py-1 text-xs font-bold ${
-              new Date(session.startTime).getTime() >= Date.now()
+              getScheduleStatus(session) === ScheduleStatus.Upcoming
                 ? "bg-sky-50 text-sky-700"
-                : "bg-stone-100 text-stone-600"
+                : getScheduleStatus(session) === ScheduleStatus.InProgress
+                  ? "bg-orange/15 text-orange"
+                  : "bg-stone-100 text-stone-600"
             }`}>
-              {new Date(session.startTime).getTime() >= Date.now() ? "Akan datang" : "Selesai"}
+              {getScheduleStatus(session) === ScheduleStatus.Upcoming
+                ? "Akan datang"
+                : getScheduleStatus(session) === ScheduleStatus.InProgress
+                  ? "Sedang berjalan"
+                  : "Selesai"}
             </span>
           )}
           <CapacityBadge session={session} />

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { CapacityStatus, type ChatMessage, type StudySession } from "@studybuddy/shared";
+import { CapacityStatus, ScheduleStatus, type ChatMessage, type StudySession } from "@studybuddy/shared";
 import { createToken, mapUser, requireAuth, type AuthenticatedRequest } from "./auth";
 import { prisma } from "./db";
 import { createAuthService } from "./services/auth.service";
@@ -57,6 +57,14 @@ function mapSession(session: {
   }>;
   _count: { participants: number };
 }): StudySession {
+  const start = session.startTime.getTime();
+  const now = Date.now();
+  const scheduleStatus =
+    start > now
+      ? ScheduleStatus.Upcoming
+      : start + 2 * 60 * 60 * 1000 > now
+        ? ScheduleStatus.InProgress
+        : ScheduleStatus.Finished;
   return {
     id: session.id,
     creatorId: session.creatorId,
@@ -75,6 +83,7 @@ function mapSession(session: {
       user: participant.user
     })),
     participantCount: session._count.participants,
+    scheduleStatus,
     capacityStatus:
       session._count.participants >= session.capacity ? CapacityStatus.Full : CapacityStatus.Open
   };
@@ -342,6 +351,19 @@ apiRouter.delete("/sessions/:Id/join", async (request: AuthenticatedRequest, res
     const session = await prisma.studySession.findUniqueOrThrow({
       where: { id: request.params.Id },
       include: sessionInclude()
+    });
+
+    apiRouter.delete("/sessions/:Id/leave", async (request: AuthenticatedRequest, response, next) => {
+      try {
+        await participantService.leave(request.params.Id, getUserId(request));
+        const session = await prisma.studySession.findUniqueOrThrow({
+          where: { id: request.params.Id },
+          include: sessionInclude()
+        });
+        response.json({ data: mapSession(session) });
+      } catch (error) {
+        handleServiceError(error, response, next);
+      }
     });
     response.json({ data: mapSession(session) });
   } catch (error) {

@@ -11,6 +11,7 @@ function makePrisma(input: {
   transactionError?: Error;
   createError?: Error;
   creatorId?: string;
+  startTime?: Date;
 }) {
   let created = 0;
   let deleted = 0;
@@ -29,6 +30,7 @@ function makePrisma(input: {
               : {
                   capacity: input.capacity,
                   creatorId: input.creatorId ?? "creator-1",
+                  startTime: input.startTime,
                   _count: { participants: input.participantCount }
                 }
         },
@@ -99,6 +101,19 @@ test("join rejects a session that does not exist", async () => {
     createParticipantService(prisma).join("missing", "user-2"),
     (error: unknown) => error instanceof ServiceError && error.statusCode === 404
   );
+});
+
+test("join rejects a session that has already started", async () => {
+  const { prisma, getCreated } = makePrisma({
+    participantCount: 1,
+    capacity: 3,
+    startTime: new Date(Date.now() - 60_000)
+  });
+  await assert.rejects(
+    createParticipantService(prisma).join("session-1", "user-2"),
+    (error: unknown) => error instanceof ServiceError && error.statusCode === 409
+  );
+  assert.equal(getCreated(), 0);
 });
 
 for (const participantCount of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
