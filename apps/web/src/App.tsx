@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -32,7 +32,8 @@ import {
   type UpdateProfileRequest,
   type User
 } from "@studybuddy/shared";
-import { apiRequest } from "./api";
+import { io, type Socket } from "socket.io-client";
+import { apiOrigin, apiRequest } from "./api";
 import { useAuth } from "./auth";
 
 const dateLabel = (value: string, includeTime = true) =>
@@ -575,6 +576,8 @@ function SessionDetailPage() {
   const [joining, setJoining] = useState(false);
   const [editing, setEditing] = useState(false);
   const [toast, setToast] = useState("");
+  const [realtimeStatus, setRealtimeStatus] = useState<"connecting" | "connected" | "disconnected">("connecting");
+  const chatSocketRef = useRef<Socket | null>(null);
   const navigate = useNavigate();
   const isMember = session?.participants.some((participant) => participant.userId === user?.id) ?? false;
 
@@ -590,11 +593,8 @@ function SessionDetailPage() {
     setChatError("");
     if (!isMember) return;
     let active = true;
-    let pending = false;
     const controller = new AbortController();
     const loadMessages = async () => {
-      if (pending) return;
-      pending = true;
       try {
         const result = await apiRequest<ChatMessage[]>(`/sessions/${id}/messages`, {
           signal: controller.signal
@@ -608,18 +608,59 @@ function SessionDetailPage() {
           setChatError(cause instanceof Error ? cause.message : "Obrolan tidak dapat dimuat.");
         }
       } finally {
-        pending = false;
         if (active) setMessagesLoading(false);
       }
     };
     void loadMessages();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void loadMessages();
-    }, 10000);
     return () => {
       active = false;
       controller.abort();
-      window.clearInterval(timer);
+    };
+  }, [id, isMember]);
+
+  useEffect(() => {
+    if (!isMember) return;
+    const token = localStorage.getItem("studybuddy-token");
+    if (!token) {
+      setChatError("Silakan masuk kembali untuk menggunakan obrolan realtime.");
+      setRealtimeStatus("disconnected");
+      return;
+    }
+    const socket = io(apiOrigin(), {
+      auth: { token },
+      transports: ["websocket", "polling"]
+    });
+    chatSocketRef.current = socket;
+    const joinSession = () => {
+      socket.emit("join-session", id, (result: { ok?: boolean; error?: string }) => {
+        if (result?.ok) {
+          setRealtimeStatus("connected");
+          setChatError((current) => current === "Koneksi obrolan terputus." ? "" : current);
+        } else {
+          setChatError(result?.error ?? "Tidak dapat bergabung ke obrolan.");
+        }
+      });
+    };
+    socket.on("connect", () => {
+      setRealtimeStatus("connecting");
+      joinSession();
+    });
+    socket.on("disconnect", () => {
+      setRealtimeStatus("disconnected");
+      setChatError("Koneksi obrolan terputus.");
+    });
+    socket.on("connect_error", (cause) => {
+      setRealtimeStatus("disconnected");
+      setChatError(cause.message || "Obrolan realtime tidak dapat dihubungkan.");
+    });
+    socket.on("chat-message", (chat: ChatMessage) => {
+      setMessages((current) => current.some((item) => item.id === chat.id)
+        ? current
+        : [...current, chat]);
+    });
+    return () => {
+      if (chatSocketRef.current === socket) chatSocketRef.current = null;
+      socket.disconnect();
     };
   }, [id, isMember]);
 
@@ -665,12 +706,40 @@ function SessionDetailPage() {
     if (!message.trim()) return;
     setBusy(true);
     try {
-      const sent = await apiRequest<ChatMessage>(`/sessions/${id}/messages`, {
-        method: "POST",
-        body: JSON.stringify({ message: message.trim() })
-      });
-      setMessages((current) => [...current, sent]);
-      setMessage("");
+      const socket = chatSocketRef.current;
+      if (socket?.connected) {
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const timer = window.setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            reject(new Error("Pengiriman realtime melewati batas waktu."));
+          }, 5000);
+          socket.emit("chat-send", { sessionId: id, message: message.trim() }, (result: { ok?: boolean; data?: ChatMessage; error?: string }) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            if (!result?.ok) {
+              reject(new Error(result?.error ?? "Pesan tidak dapat dikirim."));
+              return;
+            }
+            if (result.data) {
+              setMessages((current) => current.some((item) => item.id === result.data?.id)
+                ? current
+                : [...current, result.data as ChatMessage]);
+            }
+            resolve();
+          });
+        });
+        setMessage("");
+      } else {
+        const sent = await apiRequest<ChatMessage>(`/sessions/${id}/messages`, {
+          method: "POST",
+          body: JSON.stringify({ message: message.trim() })
+        });
+        setMessages((current) => current.some((item) => item.id === sent.id) ? current : [...current, sent]);
+        setMessage("");
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Pesan tidak dapat dikirim.");
     } finally {
@@ -825,7 +894,12 @@ function SessionDetailPage() {
               <h2 className="flex items-center gap-2 font-semibold"><MessageCircle size={19} /> Obrolan kelompok</h2>
               <p className="mt-1 text-xs text-ink/45">{session.participantCount} anggota dalam percakapan</p>
             </div>
-            <span className="h-2.5 w-2.5 rounded-full bg-green-500" title="Pesan diperbarui otomatis" />
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                realtimeStatus === "connected" ? "bg-green-500" : realtimeStatus === "connecting" ? "bg-amber-400" : "bg-red-400"
+              }`}
+              title={realtimeStatus === "connected" ? "Realtime terhubung" : realtimeStatus === "connecting" ? "Menghubungkan realtime" : "Realtime terputus"}
+            />
           </div>
           {isMember ? (
             <>

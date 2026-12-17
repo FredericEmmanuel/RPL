@@ -1,4 +1,16 @@
-const apiBase = import.meta.env.VITE_API_URL ?? "http://localhost:3001/api";
+export const apiBase = (import.meta.env.VITE_API_URL ?? "http://localhost:3001/api").replace(/\/+$/, "");
+
+export function apiOrigin(): string {
+  try {
+    const url = new URL(apiBase, window.location.origin);
+    url.pathname = url.pathname.replace(/\/api\/?$/, "").replace(/\/+$/, "");
+    url.search = "";
+    url.hash = "";
+    return url.origin + (url.pathname === "/" ? "" : url.pathname);
+  } catch {
+    return apiBase.replace(/\/api\/?$/, "");
+  }
+}
 export class UnauthorizedError extends Error {}
 
 export async function apiRequest<T>(

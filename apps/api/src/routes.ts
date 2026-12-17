@@ -4,13 +4,14 @@ import { CapacityStatus, ScheduleStatus, type ChatMessage, type StudySession } f
 import { createToken, mapUser, requireAuth, type AuthenticatedRequest } from "./auth";
 import { prisma } from "./db";
 import { createAuthService } from "./services/auth.service";
-import { createChatService } from "./services/chat.service";
 import { createExploreService } from "./services/explore.service";
 import { createParticipantService } from "./services/participant.service";
 import { assertFutureStartTime, assertSessionCreator, createSessionService } from "./services/session.service";
 import { ServiceError } from "./services/errors";
 import { writeLog } from "./logger";
 import { createRateLimiter } from "./rate-limit";
+import { chatService } from "./chat-runtime";
+import { broadcastChatMessage } from "./chat-realtime";
 
 export const apiRouter = Router();
 const authRateLimit = createRateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
@@ -104,26 +105,6 @@ const exploreService = createExploreService((where) =>
   prisma.studySession.findMany({ where, include: sessionInclude(), orderBy: { startTime: "asc" } })
 );
 const participantService = createParticipantService(prisma);
-const chatService = createChatService(
-  (sessionId, userId) =>
-    prisma.sessionParticipant.findUnique({
-      where: { sessionId_userId: { sessionId, userId } }
-    }),
-  (data) =>
-    prisma.chatMessage.create({
-      data,
-      include: { sender: { select: { id: true, name: true } } }
-    }),
-  async (sessionId) => {
-    const messages = await prisma.chatMessage.findMany({
-      where: { sessionId },
-      include: { sender: { select: { id: true, name: true } } },
-      orderBy: { sentAt: "asc" },
-      take: 200
-    });
-    return messages;
-  }
-);
 
 function sendValidationError(response: import("express").Response, error: z.ZodError): void {
   response.status(400).json({ error: error.issues[0]?.message ?? "Data yang dimasukkan tidak valid." });
@@ -394,6 +375,7 @@ apiRouter.post("/sessions/:Id/messages", async (request: AuthenticatedRequest, r
     const sessionId = request.params.Id;
     const senderId = getUserId(request);
     const message = await chatService.send(sessionId, senderId, request.body?.message);
+    broadcastChatMessage(message);
     response.status(201).json({
       data: {
         id: message.id,

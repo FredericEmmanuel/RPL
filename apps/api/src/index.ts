@@ -1,17 +1,21 @@
 import dotenv from "dotenv";
 import path from "node:path";
+import { createServer } from "node:http";
 
 // Must load before other modules read process.env.
 dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
 
 import app from "./app";
 import { initializeLogger, writeLog } from "./logger";
+import { setupChatRealtime } from "./chat-realtime";
 
 const port = Number(process.env.API_PORT ?? 3001);
 
 async function startServer(): Promise<void> {
   await initializeLogger();
-  app.listen(port, () => {
+  const httpServer = createServer(app);
+  setupChatRealtime(httpServer);
+  httpServer.listen(port, () => {
     void writeLog({
       level: "info",
       event: "api.started"
